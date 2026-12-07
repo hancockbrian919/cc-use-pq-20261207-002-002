@@ -31,6 +31,33 @@ export function arrival(interval, duration) {
   return { lower:Math.max(0,interval.lower-padding),upper:interval.upper+duration+padding };
 }
 
+// Conservative elapsed real time between two readings of an independent
+// trusted monotonic counter. The counter reports integer ticks with a known
+// device error; `periodMs` is its nominal tick period. The counter is only a
+// counting witness, not a wall clock, so the result is expressed as a range.
+export function counterRange(before, after, periodMs, counterError) {
+  numeric(before,'before',0);
+  numeric(after,'after',before);
+  numeric(periodMs,'periodMs',1,1000);
+  numeric(counterError,'counterError',1,2000);
+  const ticks = after-before;
+  const nominal = ticks*periodMs;
+  const lower = Math.max(0, nominal-counterError);
+  const upper = nominal+counterError;
+  return { lower, upper };
+}
+
+// Absolute conservative interval at a later observation: an interval carried
+// from an earlier time is shifted forward by the minimum elapsed time and
+// widened by the uncertainty in the independent counter. The counter covers
+// the whole power-loss gap, so the short-term drift margin is not added again.
+export function carry(interval, range) {
+  return {
+    lower: Math.max(0, interval.lower + range.lower - (range.upper - range.lower)),
+    upper: interval.upper + range.upper
+  };
+}
+
 export function validateInterval(value) {
   numeric(value.lower,'lower',0,8_640_100_000_000_000);
   numeric(value.upper,'upper',value.lower,8_640_100_000_000_000);

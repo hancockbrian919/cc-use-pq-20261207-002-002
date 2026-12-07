@@ -9,6 +9,8 @@ import { connect } from '../chronicle/transport/client.js';
 import { sample,station } from '../chronicle/edge/station.js';
 import { terminal } from '../chronicle/edge/terminal.js';
 import { roundOperator } from '../chronicle/edge/round-operator.js';
+import { witness } from '../chronicle/edge/witness.js';
+import { renewer } from '../chronicle/edge/renewer.js';
 
 export const keys=()=>generateKeyPairSync('ed25519').privateKey;
 
@@ -30,9 +32,11 @@ export async function fixture(t){
   const tokens={admin};
   const endpoints={};
   const roster=new Map();
+  const witnesses=new Map();
   const errors=[];
   const base=1_800_000_000_000;
   let tick=10000;
+  let counterTick=500000;
   let service;
   async function launch(){
     service=await start({location,authority,auditSecret,admin,clock:()=>tick,wall:()=>base,
@@ -102,6 +106,25 @@ export async function fixture(t){
   const stationClient=(name,utc=()=>base+tick)=>station({
     id:name,key:endpoints[name].key,client:link(name),clock:utc,error:roster.get(name).maxError
   });
+  async function enrollWitness(id,{periodMs=100,maxError=10}={}){
+    const key=keys();
+    const publicKey=encodePublic(key);
+    await req('admin','witnesses','POST',{id,publicKey,periodMs,maxError});
+    const edge=witness({key,id,clock:()=>counterTick,periodMs,maxError});
+    witnesses.set(id,{key,publicKey,periodMs,maxError,edge});
+    return witnesses.get(id);
+  }
+  const disableWitness=name=>req('admin','witnesses/'+name+'/disable','POST');
+  const witnessPins=name=>new Map([[name,{
+    publicKey:witnesses.get(name).publicKey,
+    periodMs:witnesses.get(name).periodMs,
+    maxError:witnesses.get(name).maxError
+  }]]);
+  const stationRenewer=(name='bench',witnessName='meter',store)=>renewer({
+    key:endpoints[name].key,id:name,authority:authorityPublic,
+    witnessPins:witnessPins(witnessName),store
+  });
+  const reconcile=(envelope,name='bench')=>req(name,'terminal/renewals','POST',envelope);
   const audit=async()=>{
     const entries=[];
     let cursor=0;
@@ -115,7 +138,9 @@ export async function fixture(t){
   return {root,location,admin,auditSecret,authority,authorityPublic,base,tokens,endpoints,roster,enroll,
     req,link,create,challenge,reading,submit,seal,disabled,setClock,requestProof,proof,propose,approve,
     requestAccess,access,edge,stationClient,audit,
+    witnesses,enrollWitness,disableWitness,witnessPins,stationRenewer,reconcile,
     operator:()=>roundOperator(link('watch')),tick:()=>tick,advance:time=>{tick+=time;},
+    counter:()=>counterTick,advanceCounter:ticks=>{counterTick+=ticks;},
     stop:()=>service.close(),address:()=>service.url,epoch:()=>service.epoch,
     async reopen(){await service.close();tick=10000;await launch();}};
 }

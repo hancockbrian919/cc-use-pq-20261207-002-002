@@ -3,6 +3,7 @@ import { existing, must, numeric, shape, timestamp, word } from '../input.js';
 import { endpoint } from './registry.js';
 import { log } from './audit.js';
 import { inspectProof, proofBody } from './proofs.js';
+import { issueRenewalCredential } from './renewals.js';
 
 function load(db,id) {
   return existing(db.one('SELECT * FROM exercises WHERE id=?',word(id,'exercise')),404,'EXERCISE_UNKNOWN');
@@ -10,7 +11,8 @@ function load(db,id) {
 function view(row) {
   const status=row.revoked_by?'revoked':row.approved_by?'approved':'pending';
   return {id:row.id,terminal:row.terminal,service:row.service,starts:row.starts,ends:row.ends,
-    requestedBy:row.author,approvedBy:row.approved_by,revokedBy:row.revoked_by,status};
+    requestedBy:row.author,approvedBy:row.approved_by,revokedBy:row.revoked_by,
+    offlineLimit:row.offline_limit,status};
 }
 export function exerciseStatus(ctx,id) {
   return view(load(ctx.db,id));
@@ -18,7 +20,7 @@ export function exerciseStatus(ctx,id) {
 
 export function propose(ctx,actor,input,at) {
   const {db,auditKey}=ctx;
-  shape(input,['id','terminal','service','starts','ends']);
+  shape(input,['id','terminal','service','starts','ends'],['offlineLimit']);
   const id=word(input.id,'exercise');
   const terminal=endpoint(db,input.terminal,'terminal');
   must(terminal.disabled===null,409,'TERMINAL_DISABLED');
@@ -26,10 +28,15 @@ export function propose(ctx,actor,input,at) {
   const starts=timestamp(input.starts,'starts');
   const ends=timestamp(input.ends,'ends');
   must(ends>starts && ends-starts<=3600000,422,'INVALID_EXERCISE_WINDOW');
+  let offlineLimit=null;
+  if(input.offlineLimit!==undefined){
+    offlineLimit=numeric(input.offlineLimit,'offlineLimit',1,3600000);
+  }
   must(!db.one('SELECT 1 FROM exercises WHERE id=?',id),409,'EXERCISE_EXISTS');
-  db.write(`INSERT INTO exercises(id,terminal,service,starts,ends,author,created)
-    VALUES (?,?,?,?,?,?,?)`,id,terminal.id,service,starts,ends,actor.id,at);
-  log(db,auditKey,at,actor.id,'exercise.proposed',id,{terminal:terminal.id,service,starts,ends});
+  db.write(`INSERT INTO exercises(id,terminal,service,starts,ends,author,created,offline_limit)
+    VALUES (?,?,?,?,?,?,?,?)`,id,terminal.id,service,starts,ends,actor.id,at,offlineLimit);
+  log(db,auditKey,at,actor.id,'exercise.proposed',id,
+    {terminal:terminal.id,service,starts,ends,offlineLimit});
   return view(load(db,id));
 }
 
@@ -77,7 +84,10 @@ export function requestAccess(ctx,actor,input,at) {
   if (last) {
     const result=JSON.parse(last.response);
     must(result.digest===digest,409,'REQUEST_CONFLICT');
-    return {...result,repeated:true};
+    const prior=db.one('SELECT envelope FROM renewal_credentials WHERE exercise=? AND request=?',
+      row.id,request);
+    return {...result,repeated:true,
+      ...(prior?{renewalCredential:JSON.parse(prior.envelope)}:{})};
   }
   must(row.revoked_by===null && row.approved_by!==null,409,'EXERCISE_INACTIVE');
   const bound=inspectProof(ctx,actor,body.proof,at);
@@ -89,8 +99,11 @@ export function requestAccess(ctx,actor,input,at) {
     ...result,window:{starts:row.starts,ends:row.ends},approvedBy:row.approved_by
   });
   db.write('INSERT INTO accesses VALUES (?,?,?,?,?)',row.id,request,show.id,canonical(result),canonical(certificate));
+  // Only a collection that started online with an approved offline term can
+  // receive a renewal credential; ordinary time proofs keep their own lifetime.
+  const renewal=issueRenewalCredential(ctx,row,result);
   log(db,auditKey,at,actor.id,'exercise.decided',row.id,{request,outcome,digest,proof:show.id});
-  return {...result,repeated:false};
+  return {...result,repeated:false,...(renewal?{renewalCredential:renewal}:{})};
 }
 
 export function accessHistory(ctx,id,limit=50,after='') {

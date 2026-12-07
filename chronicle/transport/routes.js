@@ -6,6 +6,8 @@ import { audit,history } from '../authority/audit.js';
 import { exportBundle,proofArchive } from '../authority/bundle.js';
 import { integrity } from '../authority/integrity.js';
 import { preview,readiness,recentRounds,stationSummary } from '../authority/inspection.js';
+import { disableWitness,enrollWitness,witnessRoster } from '../authority/witnesses.js';
+import { reconcile,renewalHistory } from '../authority/renewals.js';
 import { must, numeric } from '../input.js';
 
 const id = '([a-z][a-z0-9-]{0,47})';
@@ -29,6 +31,10 @@ export function routes(ctx) {
     route('POST','/endpoints',['admin'],({actor,body,at})=>enroll(ctx,actor,body,at),{json:true}),
     route('POST','/endpoints/'+id+'/disable',['admin'],({actor,args:[name],at})=>disable(ctx,actor,name,at)),
     route('GET','/endpoints',managers,()=>activeRoster(ctx.db)),
+    route('POST','/witnesses',['admin'],({actor,body,at})=>enrollWitness(ctx,actor,body,at),{json:true}),
+    route('POST','/witnesses/'+id+'/disable',['admin'],({actor,args:[name],at})=>
+      disableWitness(ctx,actor,name,at)),
+    route('GET','/witnesses',managers,()=>witnessRoster(ctx.db)),
     route('GET','/rounds',managers,({url,at})=>
       recentRounds(ctx.db,at,param(url,'limit',50),param(url,'epoch',0)),{query:['limit','epoch']}),
     route('GET','/rounds/'+digest+'/preview',managers,({args:[id],at})=>preview(ctx,id,at)),
@@ -53,7 +59,13 @@ export function routes(ctx) {
       must(after.length<=1,400,'INVALID_QUERY');
       return accessHistory(ctx,exercise,param(url,'limit',50),after[0]??'');
     },{query:['after','limit']}),
+    route('GET','/exercises/'+id+'/renewals',managers,({args:[exercise],url})=>{
+      const after=url.searchParams.getAll('after');
+      must(after.length<=1,400,'INVALID_QUERY');
+      return renewalHistory(ctx,exercise,param(url,'limit',50),after[0]??'');
+    },{query:['after','limit']}),
     route('POST','/terminal/access',['terminal'],({actor,body,at})=>requestAccess(ctx,actor,body,at),{json:true}),
+    route('POST','/terminal/renewals',['terminal'],({actor,body,at})=>reconcile(ctx,actor,body,at),{json:true}),
     route('GET','/rounds/'+digest+'/evidence',['admin','auditor'],({args:[round]})=>exportBundle(ctx.db,round)),
     route('GET','/proofs/'+digest+'/archive',['admin','auditor'],({args:[proof]})=>proofArchive(ctx.db,proof)),
     route('GET','/audit',['admin','auditor'],({url})=>

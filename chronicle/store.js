@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { schema } from './schema.js';
+import { schema, migrationOneToTwo } from './schema.js';
 import { must } from './input.js';
 import { hash,keyed } from './crypto.js';
 
@@ -10,11 +10,17 @@ export function store(location, publicMaterial, auditKey, admin, wallTime) {
     db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL;');
     db.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;');
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    must(version === 0 || version === 1, 500, 'DATABASE_FORMAT');
+    must(version === 0 || version === 1 || version === 2, 500, 'DATABASE_FORMAT');
+    let migrated = false;
     if (version === 0) {
       db.exec(schema);
       db.prepare("INSERT INTO meta VALUES ('authority',?)").run(hash(publicMaterial));
       db.prepare("INSERT INTO meta VALUES ('audit',?)").run(keyed(auditKey,'audit-key','database'));
+    } else if (version === 1) {
+      // The data-definition statements run inside the open transaction; the
+      // version marker is advanced after commit below so it is durable.
+      db.exec(migrationOneToTwo.replace(/PRAGMA user_version=2;\s*$/,''));
+      migrated = true;
     }
     const existing = db.prepare("SELECT value FROM meta WHERE name='authority'").get();
     must(existing?.value === hash(publicMaterial), 500, 'AUTHORITY_KEY_CHANGED');
@@ -24,6 +30,7 @@ export function store(location, publicMaterial, auditKey, admin, wallTime) {
     must(!token || typeof admin==='string' && token.token===hash(admin),500,'ADMIN_TOKEN_CHANGED');
     epoch = Number(db.prepare('INSERT INTO epochs(started_at) VALUES (?)').run(wallTime).lastInsertRowid);
     db.exec('COMMIT');
+    if (migrated) db.exec('PRAGMA user_version=2;');
   } catch (error) {
     db.close();
     throw error;

@@ -76,7 +76,42 @@ CREATE TABLE exercises(
   approved_by TEXT REFERENCES staff(id),
   revoked_by TEXT REFERENCES staff(id),
   created INTEGER NOT NULL,
+  offline_limit INTEGER,
   CHECK(ends>starts)
+) STRICT;
+CREATE TABLE witnesses(
+  id TEXT PRIMARY KEY,
+  public_key TEXT UNIQUE NOT NULL,
+  period_ms INTEGER NOT NULL CHECK(period_ms BETWEEN 1 AND 1000),
+  max_error INTEGER NOT NULL CHECK(max_error BETWEEN 1 AND 2000),
+  enrolled INTEGER NOT NULL,
+  disabled INTEGER
+) STRICT;
+CREATE TABLE renewal_credentials(
+  id TEXT PRIMARY KEY,
+  exercise TEXT NOT NULL REFERENCES exercises(id),
+  request TEXT NOT NULL,
+  terminal TEXT NOT NULL REFERENCES endpoints(id),
+  service TEXT NOT NULL,
+  issued INTEGER NOT NULL,
+  deadline INTEGER NOT NULL,
+  start_lower INTEGER NOT NULL,
+  start_upper INTEGER NOT NULL,
+  envelope TEXT NOT NULL,
+  digest TEXT UNIQUE NOT NULL,
+  UNIQUE(exercise,request)
+) STRICT;
+CREATE TABLE offline_renewals(
+  id TEXT PRIMARY KEY,
+  credential TEXT NOT NULL REFERENCES renewal_credentials(id),
+  exercise TEXT NOT NULL REFERENCES exercises(id),
+  request TEXT NOT NULL,
+  witness TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('continued','pending_confirmation','ended')),
+  claim_digest TEXT UNIQUE NOT NULL,
+  envelope TEXT NOT NULL,
+  chain TEXT NOT NULL,
+  observed INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE accesses(
   exercise TEXT NOT NULL REFERENCES exercises(id),
@@ -97,5 +132,44 @@ CREATE TABLE ledger(
   previous TEXT NOT NULL,
   mac TEXT NOT NULL UNIQUE
 ) STRICT;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
+`;
+
+export const migrationOneToTwo = `
+ALTER TABLE exercises ADD COLUMN offline_limit INTEGER;
+CREATE TABLE witnesses(
+  id TEXT PRIMARY KEY,
+  public_key TEXT UNIQUE NOT NULL,
+  period_ms INTEGER NOT NULL CHECK(period_ms BETWEEN 1 AND 1000),
+  max_error INTEGER NOT NULL CHECK(max_error BETWEEN 1 AND 2000),
+  enrolled INTEGER NOT NULL,
+  disabled INTEGER
+) STRICT;
+CREATE TABLE renewal_credentials(
+  id TEXT PRIMARY KEY,
+  exercise TEXT NOT NULL REFERENCES exercises(id),
+  request TEXT NOT NULL,
+  terminal TEXT NOT NULL REFERENCES endpoints(id),
+  service TEXT NOT NULL,
+  issued INTEGER NOT NULL,
+  deadline INTEGER NOT NULL,
+  start_lower INTEGER NOT NULL,
+  start_upper INTEGER NOT NULL,
+  envelope TEXT NOT NULL,
+  digest TEXT UNIQUE NOT NULL,
+  UNIQUE(exercise,request)
+) STRICT;
+CREATE TABLE offline_renewals(
+  id TEXT PRIMARY KEY,
+  credential TEXT NOT NULL REFERENCES renewal_credentials(id),
+  exercise TEXT NOT NULL REFERENCES exercises(id),
+  request TEXT NOT NULL,
+  witness TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('continued','pending_confirmation','ended')),
+  claim_digest TEXT UNIQUE NOT NULL,
+  envelope TEXT NOT NULL,
+  chain TEXT NOT NULL,
+  observed INTEGER NOT NULL
+) STRICT;
+PRAGMA user_version=2;
 `;
